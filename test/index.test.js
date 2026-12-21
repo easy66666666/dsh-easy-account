@@ -1,0 +1,65 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
+
+// 纯结构冒烟：不 import 服务端 index.js（它依赖宿主提供的
+// @deepseek-ai/dsh-api-terminal-controller，npm 装不到），只校验交付文件齐备、
+// package.json 契约字段正确、客户端 bundle 可挂载。
+test('包元信息正确', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+  assert.equal(pkg.name, '@easy66666666/dsh-easy-account')
+  assert.equal(pkg.type, 'module')
+  assert.equal(pkg.repository.url, 'git+https://github.com/easy66666666/dsh-easy-account.git')
+  assert.equal(pkg.scripts.test, 'node --test')
+})
+
+test('服务端 8 件齐备', () => {
+  const features = [
+    'rbac', 'workspace', 'workspace-files', 'admin-lock',
+    'always-allow', 'schedule-fenced', 'terminal-fenced', 'remote-machines',
+  ]
+  for (const f of features) {
+    const entry = path.join(root, 'lib', 'features', f, 'index.js')
+    assert.ok(fs.existsSync(entry), `缺件: lib/features/${f}/index.js`)
+  }
+  assert.ok(fs.existsSync(path.join(root, 'index.js')))
+  assert.ok(fs.existsSync(path.join(root, 'cordis.patch.yml')))
+})
+
+test('客户端源码与合并 bundle 齐备', () => {
+  const srcDir = path.join(root, 'lib', 'client-src')
+  const names = [
+    'settings', 'shell-menu', 'rbac', 'workspace', 'workspace-files',
+    'ws-viewer', 'admin-lock', 'always-allow', 'remote-machines',
+  ]
+  for (const n of names) {
+    assert.ok(fs.existsSync(path.join(srcDir, `${n}.js`)), `缺: client-src/${n}.js`)
+  }
+  const bundle = fs.readFileSync(path.join(root, 'lib', 'client.js'), 'utf8')
+  assert.match(bundle, /window\.__ModuleLoader__\.load/)
+  assert.match(bundle, /exports\.apply/)
+})
+
+test('locale 中英双语齐备', () => {
+  for (const l of ['zh', 'en']) {
+    const p = path.join(root, 'locale', `${l}.json`)
+    assert.ok(fs.existsSync(p))
+    const j = JSON.parse(fs.readFileSync(p, 'utf8'))
+    assert.ok(j.meta && j.meta.title, `${l}.json 缺 meta.title`)
+  }
+})
+
+test('cordis 模块名与插件 id 契约', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+  const patch = fs.readFileSync(path.join(root, 'cordis.patch.yml'), 'utf8')
+  assert.match(patch, /- id: dsh-easy-account/)
+  assert.ok(patch.includes(`name: '${pkg.name}'`))
+  const entry = fs.readFileSync(path.join(root, 'index.js'), 'utf8')
+  assert.match(entry, /export const name = 'dsh-easy-account'/)
+  const bundle = fs.readFileSync(path.join(root, 'lib', 'client.js'), 'utf8')
+  assert.match(bundle, /id: `dsh-easy-account`/)
+})

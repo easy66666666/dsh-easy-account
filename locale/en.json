@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Easy Multi-Tenant Suite",
+    "description": "One package with the full multi-tenant enforcement stack: account RBAC (users/roles/resource points, HTTP route gate, approval gate), workspace isolation (directory ownership, data-plane fence, read-only files, terminal fence, per-account schedules, per-user remote machines), plus machine-level write lockdown, 'always allow' approval rules, the Easy settings center and the account menu."
+  }
+}

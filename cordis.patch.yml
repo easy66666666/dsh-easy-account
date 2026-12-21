@@ -1,0 +1,5 @@
+# 挂载自身模块的行：name 必须恒等于 package.json 的 name（scoped 包名要加引号）；
+# id 与包根 index.js 导出的插件 id（export const name）保持一致。
+- insert:
+    - id: dsh-easy-account
+      name: '@easy66666666/dsh-easy-account'
