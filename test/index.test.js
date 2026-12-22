@@ -63,3 +63,19 @@ test('cordis 模块名与插件 id 契约', () => {
   const bundle = fs.readFileSync(path.join(root, 'lib', 'client.js'), 'utf8')
   assert.match(bundle, /id: `dsh-easy-account`/)
 })
+
+test('无老 easy-rbac 命名残留', () => {
+  const files = []
+  ;(function walk(dir) {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name)
+      if (e.isDirectory()) walk(p)
+      else if (/\.(js|cjs|json|md|yml)$/.test(e.name) && e.name !== 'package-lock.json') files.push(p)
+    }
+  })(path.join(root, 'lib'))
+  files.push(path.join(root, 'README.md'), path.join(root, 'cordis.patch.yml'))
+  for (const f of files) {
+    const s = fs.readFileSync(f, 'utf8')
+    assert.doesNotMatch(s, /easy-rbac|EASY_RBAC_|easy-session/, `残留老命名: ${path.relative(root, f)}`)
+  }
+})

@@ -14,7 +14,7 @@
 
 | 件 | 职责 | 开关 |
 |---|---|---|
-| rbac | 账户/角色/资源点、登录页、HTTP 路由闸、审批闸 | `EASY_RBAC_APPROVAL` |
+| rbac | 账户/角色/资源点、登录页、HTTP 路由闸、审批闸 | `DSH_EASY_ACCOUNT_APPROVAL` |
 | workspace | 工作区注册表 + 身份桥（数据面围栏，含 ws 流面） | `EASY_WS_*` |
 | workspace-files | 工作区只读文件端点（list/read/raw/highlight） | — |
 | admin-lock | 机器级写面收归管理员 | `EASY_LOCK` |
