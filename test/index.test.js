@@ -79,3 +79,8 @@ test('无老 easy-rbac 命名残留', () => {
     assert.doesNotMatch(s, /easy-rbac|EASY_RBAC_|easy-session/, `残留老命名: ${path.relative(root, f)}`)
   }
 })
+
+test('通过 cordis 总线提供 rbac 服务', () => {
+  const entry = fs.readFileSync(path.join(root, 'index.js'), 'utf8')
+  assert.match(entry, /ctx\.provide\('rbac', rbac\)/)
+})

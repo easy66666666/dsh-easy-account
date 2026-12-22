@@ -16,8 +16,10 @@
 // - 各件数据目录（~/.dsh/<feature>/）、HTTP 路径（/easy-*/api/*）、env 开关
 //   由各件自行声明；插件 id 与 npm 包名统一。
 //
-// 对包外的稳定契约（供其他插件动态软探测，包名 @easy66666666/dsh-easy-account）：
-// rbac、registry、callerIsAdmin、currentCallerUser、onUnaryObserved、registerRpcGate。
+// 对包外的稳定契约：cordis 服务 `rbac`（由 apply 通过 ctx.provide 注册，
+// 消费方 inject: ['rbac'] 后取 ctx.rbac，不要 import 包路径绕过插件总线）；
+// 同时保留 ESM 导出 rbac、registry、callerIsAdmin、currentCallerUser、
+// onUnaryObserved、registerRpcGate 供同进程工具直接复用。
 // 注：npm 包名与下面 cordis 导出的插件 id（export const name）保持一致；
 // 插件 id 决定资源点命名空间、数据目录与槽位归属。
 import { apply as applyRbac, rbac } from './lib/features/rbac/index.js'
@@ -64,5 +66,7 @@ export function apply(ctx) {
       log(`dsh-easy-account: 件「${label}」装配失败（其余件继续）：${e && e.stack || e}`)
     }
   }
-  log(`dsh-easy-account 已装配：${mounted}/${FEATURES.length} 件`)
+  // cordis 服务契约：rbac 件是 core，装配失败已在上方抛出，到这里必然可用。
+  ctx.provide('rbac', rbac)
+  log(`dsh-easy-account 已装配：${mounted}/${FEATURES.length} 件，已提供 rbac 服务`)
 }
