@@ -36,9 +36,10 @@ import { apply as applyTerminalFenced } from './lib/features/terminal-fenced/ind
 import { apply as applyRemoteMachines } from './lib/features/remote-machines/index.js'
 
 export const name = 'dsh-easy-account'
-// 各件 inject 的并集：rbac/workspace-files/admin-lock/always-allow/remote-machines 要
-// webServer；workspace 数据面桥要 typertGateway。
-export const inject = ['webServer', 'typertGateway']
+// 各件 inject 的并集（cordis 只认包根这一份）：
+// rbac/workspace-files/admin-lock/always-allow/remote-machines 要 webServer；
+// workspace 数据面桥要 typertGateway，默认区补登记到官方账本要 workspaceRegistry。
+export const inject = ['webServer', 'typertGateway', 'workspaceRegistry']
 
 export { rbac, registry, callerIsAdmin, currentCallerUser, onUnaryObserved, registerRpcGate }
 

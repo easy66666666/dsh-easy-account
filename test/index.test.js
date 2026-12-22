@@ -109,4 +109,6 @@ test('默认工作区自动补登记到 dsh 官方账本', () => {
   const src = fs.readFileSync(path.join(root, 'lib', 'features', 'workspace', 'index.js'), 'utf8')
   assert.match(src, /export const inject = \[[^\]]*'workspaceRegistry'/)
   assert.match(src, /ctx\.workspaceRegistry\.create\(row\.path, row\.name\)/)
+  const entry = fs.readFileSync(path.join(root, 'index.js'), 'utf8')
+  assert.match(entry, /export const inject = \[[^\]]*'workspaceRegistry'/)
 })
