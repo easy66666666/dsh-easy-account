@@ -96,6 +96,7 @@ test('管理员也有默认工作区且执法仍不受限', async () => {
     const row = reg.ensureHome(admin)
     assert.ok(row, '管理员应获得默认工作区行')
     assert.equal(row.path, path.join(tmp, 'workspaces', 'admin'))
+    assert.equal(row.name, 'admin 的工作区', '默认工作区名应带账号名')
     assert.ok(fs.existsSync(row.path), '默认工作区目录应已创建')
     assert.equal(reg.ensureHome(admin).id, row.id, '重复调用应幂等')
     assert.equal(reg.rootsForUser(admin), null, '管理员路径执法仍不受限')
@@ -105,10 +106,28 @@ test('管理员也有默认工作区且执法仍不受限', async () => {
   }
 })
 
+test('存量 home 默认区加载时按账号改名', async () => {
+  const { WorkspaceRegistry } = await import('../lib/features/workspace/lib/registry.js')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-easy-account-ws-'))
+  try {
+    const file = path.join(tmp, 'workspaces.json')
+    fs.writeFileSync(file, JSON.stringify({ workspaces: [
+      { id: 1, name: 'home', ownerId: 1, ownerName: 'admin', path: path.join(tmp, 'workspaces', 'admin'), createdAt: 1 },
+      { id: 2, name: 'home', ownerId: 2, ownerName: 'yuhulin', path: path.join(tmp, 'workspaces', 'yuhulin'), createdAt: 2 },
+    ] }, null, 2))
+    const reg = new WorkspaceRegistry(file, path.join(tmp, 'workspaces'))
+    assert.deepEqual(reg.listAll().map(r => r.name), ['admin 的工作区', 'yuhulin 的工作区'])
+    assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')).workspaces.map(r => r.name), ['admin 的工作区', 'yuhulin 的工作区'])
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
 test('默认工作区自动补登记到 dsh 官方账本', () => {
   const src = fs.readFileSync(path.join(root, 'lib', 'features', 'workspace', 'index.js'), 'utf8')
   assert.match(src, /export const inject = \[[^\]]*'workspaceRegistry'/)
   assert.match(src, /ctx\.workspaceRegistry\.create\(row\.path, row\.name\)/)
+  assert.match(src, /entity\.title === 'home'[\s\S]*entity\.setTitle\(row\.name\)/)
   const entry = fs.readFileSync(path.join(root, 'index.js'), 'utf8')
   assert.match(entry, /export const inject = \[[^\]]*'workspaceRegistry'/)
 })
