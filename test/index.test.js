@@ -164,3 +164,218 @@ test('删除工作区只摘登记，绝不删除磁盘目录与原有文件', as
     fs.rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+test('聊天上传成功后自动复制副本到工作区 uploads，且不碰官方对象', async () => {
+  const crypto = await import('node:crypto')
+  const us = await import('../lib/features/workspace/lib/upload-sync.js')
+  const { installUploadSync } = us
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-easy-account-upload-'))
+  try {
+    const ws = path.join(tmp, 'ws')
+    fs.mkdirSync(ws, { recursive: true })
+    const official = path.join(tmp, 'official.bin')
+    const bytes = Buffer.from('raw upload bytes')
+    fs.writeFileSync(official, bytes)
+    const sha = crypto.createHash('sha256').update(bytes).digest('hex')
+    const ref = { attachmentId: `sha256:${sha}`, name: '报告.docx', bytes: bytes.length }
+    const result = { ok: true, value: { receiptId: 'r1', file: ref } }
+
+    let listener = null
+    const attachments = { fileHostPath: () => official, imageHostPath: () => official }
+    const ctx = {
+      get: name => name === 'attachments' ? attachments : undefined,
+      on: (evt, fn) => { if (evt === 'connection/request') listener = fn; return () => { listener = null } },
+    }
+    const reg = {
+      rootsForUser: () => [ws],
+      homePath: () => ws,
+    }
+    const ledger = { tables: { workspaces: { w1: { path: ws, sessionIds: ['session-1'] } } } }
+    const ledgerFile = path.join(tmp, 'workspace.json')
+    fs.writeFileSync(ledgerFile, JSON.stringify(ledger))
+    const detach = installUploadSync(ctx, {
+      reg,
+      policy: { sessionCache: new Map() },
+      ledgerFile,
+      userFrom: () => ({ id: 1, username: 'admin' }),
+      log: () => {},
+    })
+
+    const makeRes = () => ({
+      chunks: [],
+      write() { return true },
+      end() { return this }, // capture 已记录响应体，真实 ServerResponse 也不会回写 chunks
+    })
+    const req = { method: 'POST', url: '/api/session/uploadFileBinary?sessionId=session-1' }
+    assert.equal(typeof listener, 'function')
+    const res1 = makeRes()
+    await listener(req, res1, () => Promise.resolve())
+    res1.end(JSON.stringify(result))
+    // 等串行队列落盘
+    await new Promise(r => setTimeout(r, 60))
+    const copy = path.join(ws, 'uploads', '报告.docx')
+    assert.equal(fs.readFileSync(copy, 'utf8'), 'raw upload bytes')
+    assert.equal(fs.readFileSync(official, 'utf8'), 'raw upload bytes') // 官方对象原样保留
+    const sources = JSON.parse(fs.readFileSync(path.join(ws, 'uploads', '.upload-sources.json'), 'utf8'))
+    assert.equal(sources.length, 1)
+    assert.equal(sources[0].sha256, sha)
+    assert.equal(sources[0].sessionId, 'session-1')
+
+    // 同名副本已被用户改过 → 再次上传不覆盖，自动加序号
+    fs.writeFileSync(copy, 'user edited')
+    const res2 = makeRes()
+    await listener(req, res2, () => Promise.resolve())
+    res2.end(JSON.stringify(result))
+    await new Promise(r => setTimeout(r, 60))
+    assert.equal(fs.readFileSync(copy, 'utf8'), 'user edited')
+    assert.equal(fs.readFileSync(path.join(ws, 'uploads', '报告-2.docx'), 'utf8'), 'raw upload bytes')
+
+    // 失败响应不产生副本
+    const res3 = makeRes()
+    await listener(req, res3, () => Promise.resolve())
+    res3.end(JSON.stringify({ ok: false, error: { code: 'x', message: 'fail' } }))
+    await new Promise(r => setTimeout(r, 60))
+    assert.equal(JSON.parse(fs.readFileSync(path.join(ws, 'uploads', '.upload-sources.json'), 'utf8')).length, 2)
+    detach()
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('attachments 是上传同步的可选软依赖，不进 inject', () => {
+  const entry = fs.readFileSync(path.join(root, 'index.js'), 'utf8')
+  const ws = fs.readFileSync(path.join(root, 'lib', 'features', 'workspace', 'index.js'), 'utf8')
+  const src = fs.readFileSync(path.join(root, 'lib', 'features', 'workspace', 'lib', 'upload-sync.js'), 'utf8')
+  assert.doesNotMatch(entry, /export const inject = \[[^\]]*'attachments'/)
+  assert.doesNotMatch(ws, /export const inject = \[[^\]]*'attachments'/)
+  assert.match(src, /ctx\.get\('attachments', false\)/)
+  assert.doesNotMatch(src, /=\s*ctx\.attachments\b/)
+})
+
+test('宿主未提供 attachments 时上传同步跳过，不影响上传链路', async () => {
+  const { installUploadSync } = await import('../lib/features/workspace/lib/upload-sync.js')
+  let listener = null
+  const ctx = {
+    get: () => undefined,
+    on: (evt, fn) => { if (evt === 'connection/request') listener = fn; return () => { listener = null } },
+  }
+  const detach = installUploadSync(ctx, {
+    reg: { rootsForUser: () => [], homePath: () => null },
+    policy: { sessionCache: new Map() },
+    ledgerFile: '/nonexistent/workspace.json',
+    userFrom: () => ({ id: 1, username: 'admin' }),
+    log: () => {},
+  })
+  let nextCalled = false
+  const res = { write() { return true }, end() { return this } }
+  const origWrite = res.write
+  const origEnd = res.end
+  await listener({ method: 'POST', url: '/api/session/uploadFileBinary?sessionId=s1' }, res, () => { nextCalled = true })
+  assert.equal(nextCalled, true)
+  assert.equal(res.write, origWrite) // 响应对象未被包装
+  assert.equal(res.end, origEnd)
+  detach()
+})
+
+test('account 自带全站登录门禁：匿名白名单、页面 302、API 401、WS 升级拦截', async () => {
+  const { loginGateDecision, isAnonymousRequest } = await import('../lib/features/rbac/lib/login-gate.js')
+  const html = { headers: { accept: 'text/html,application/xhtml+xml' } }
+  const api = { headers: { accept: 'application/json' } }
+  const user = { id: 1, username: 'admin' }
+
+  // 已登录一律放行
+  assert.equal(loginGateDecision({ url: '/api/session/list', ...api }, user), null)
+  // 匿名白名单
+  for (const p of ['/dsh-easy-account/check', '/dsh-easy-account/login', '/dsh-easy-account/api/login', '/dsh-easy-account/api/logout', '/?token=abc']) {
+    assert.equal(isAnonymousRequest(new URL(p, 'http://x')), true, p)
+    assert.equal(loginGateDecision({ url: p, ...html }, null), null, p)
+  }
+  // 未登录页面跳登录页并带 next
+  assert.deepEqual(loginGateDecision({ url: '/?a=1', ...html }, null), {
+    status: 302, location: '/dsh-easy-account/login?next=%2F%3Fa%3D1',
+  })
+  // 未登录 API / 静态资源 401，不做 302
+  assert.deepEqual(loginGateDecision({ url: '/api/session/list', ...api }, null), { status: 401, body: { error: '未登录' } })
+  assert.deepEqual(loginGateDecision({ url: '/assets/app.js', ...html }, null), { status: 401, body: { error: '未登录' } })
+
+  const src = fs.readFileSync(path.join(root, 'lib', 'features', 'rbac', 'index.js'), 'utf8')
+  assert.match(src, /ctx\.on\('webserver\/request'/)
+  assert.match(src, /ctx\.on\('webserver\/upgrade'/)
+  assert.match(src, /loginGateDecision\(req, resolveUser\(req\)\)/)
+})
+
+test('工作区路径解析与附件引用提取', async () => {
+  const us = await import('../lib/features/workspace/lib/upload-sync.js')
+  assert.equal(us.sessionPathFromLedger({ tables: { workspaces: { a: { path: '/ws/a', sessionIds: ['s1'] } } } }, 's1'), '/ws/a')
+  assert.equal(us.sessionPathFromLedger({}, 's1'), null)
+  assert.equal(us.attachmentOfResult({ ok: false }), null)
+  assert.match(us.attachmentOfResult({ ok: true, value: { image: { attachmentId: 'sha256:' + 'a'.repeat(64), mediaType: 'image/png' } } }).name, /^image-\d+\.png$/)
+  const reg = { rootsForUser: () => ['/ws/a'], homePath: () => '/ws/a' }
+  assert.equal(us.resolveWorkspacePath({ sessionId: 's1', user: { username: 'a' }, reg, sessionCache: new Map([['s1', { cwd: '/ws/a/sub' }]]), ledger: {} }), '/ws/a/sub')
+  assert.equal(us.resolveWorkspacePath({ sessionId: 'sX', user: { username: 'a' }, reg, sessionCache: new Map([['sX', { cwd: '/ws/b' }]]), ledger: {} }), '/ws/a')
+})
+
+test('登录设备采集与 dsh 浏览器指纹关联', async () => {
+  const dm = await import('../lib/features/rbac/lib/device-meta.js')
+  const payload = Buffer.from(JSON.stringify({
+    version: 1, deviceKind: 'browser', nonce: 'NONCE123', authority: 'localhost:9998', loginAt: 1,
+  })).toString('base64url')
+  const req = {
+    headers: {
+      cookie: `dsh-auth-abc=v1.${payload}.sig; other=1`,
+      'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+      'sec-ch-ua': '"Google Chrome";v="131", "Chromium";v="131", "Not_A Brand";v="24"',
+      'sec-ch-ua-platform': '"macOS"',
+      'x-real-ip': '192.168.1.7',
+    },
+    socket: { remoteAddress: '127.0.0.1' },
+  }
+  const meta = dm.collectDeviceMeta(req)
+  assert.equal(meta.dshNonce, 'NONCE123')
+  assert.equal(meta.authority, 'localhost:9998')
+  assert.equal(meta.deviceKind, 'browser')
+  assert.equal(meta.deviceLabel, 'macOS · Google Chrome 131')
+  assert.equal(meta.clientIp, '192.168.1.7')
+
+  const plain = dm.collectDeviceMeta({
+    headers: { 'user-agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Version/17.0 Mobile/15E148 Safari/604.1' },
+    socket: { remoteAddress: '::ffff:10.0.0.2' },
+  })
+  assert.equal(plain.dshNonce, '')
+  assert.equal(plain.deviceLabel, 'iOS · Safari 17')
+  assert.equal(plain.deviceKind, 'phone')
+  assert.equal(plain.clientIp, '10.0.0.2')
+})
+
+test('会话设备信息落库与存量库补列', async () => {
+  const { Db } = await import('../lib/features/rbac/lib/db.js')
+  const { DatabaseSync } = await import('node:sqlite')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-easy-account-sess-'))
+  try {
+    const file = path.join(tmp, 'a.db')
+    const legacy = new DatabaseSync(file)
+    legacy.exec('CREATE TABLE sessions(token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)')
+    legacy.close()
+    const db = new Db(file)
+    db.ensure({ username: 'admin', password: 'pw123456', warn: null })
+    const uid = db.findUser('admin').id
+    const t1 = db.createSession(uid, 60000, {
+      deviceLabel: 'macOS · Chrome 131', deviceKind: 'browser', clientIp: '192.168.1.7',
+      dshNonce: 'NONCE1', authority: 'localhost:9998',
+    })
+    const t2 = db.createSession(uid, 60000, { deviceLabel: 'iOS · Safari 17', deviceKind: 'phone', clientIp: '10.0.0.2' })
+    const rows = db.listSessions(uid)
+    assert.equal(rows.length, 2)
+    const s1 = rows.find(r => r.dshNonce === 'NONCE1')
+    assert.equal(s1.deviceLabel, 'macOS · Chrome 131')
+    assert.equal(s1.clientIp, '192.168.1.7')
+    assert.equal(s1.authority, 'localhost:9998')
+    assert.equal(db.userByToken(t1).username, 'admin')
+    db.dropSessionByHash(s1.id)
+    assert.equal(db.userByToken(t1), null)
+    assert.equal(db.userByToken(t2).username, 'admin')
+    assert.equal(db.listSessions(uid)[0].deviceLabel, 'iOS · Safari 17')
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})

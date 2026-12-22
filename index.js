@@ -38,7 +38,10 @@ import { apply as applyRemoteMachines } from './lib/features/remote-machines/ind
 export const name = 'dsh-easy-account'
 // 各件 inject 的并集（cordis 只认包根这一份）：
 // rbac/workspace-files/admin-lock/always-allow/remote-machines 要 webServer；
-// workspace 数据面桥要 typertGateway，默认区补登记到官方账本要 workspaceRegistry。
+// workspace 数据面桥要 typertGateway，默认区补登记到官方账本要 workspaceRegistry，
+// 上传同步读官方附件只读路径要 attachments。
+// attachments 是上传同步的可选依赖，不写进 inject：用 ctx.get('attachments', false) 现取，
+// 宿主未提供时只跳过同步，不让整个账号门禁连带装配失败。
 export const inject = ['webServer', 'typertGateway', 'workspaceRegistry']
 
 export { rbac, registry, callerIsAdmin, currentCallerUser, onUnaryObserved, registerRpcGate }
