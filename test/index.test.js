@@ -61,7 +61,7 @@ test('cordis 模块名与插件 id 契约', () => {
   const entry = fs.readFileSync(path.join(root, 'index.js'), 'utf8')
   assert.match(entry, /export const name = 'dsh-easy-account'/)
   const bundle = fs.readFileSync(path.join(root, 'lib', 'client.js'), 'utf8')
-  assert.match(bundle, /id: `dsh-easy-account`/)
+  assert.match(bundle, /id: `@easy66666666\/dsh-easy-account`/)
 })
 
 test('无老 easy-rbac 命名残留', () => {

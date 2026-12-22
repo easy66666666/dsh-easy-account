@@ -44,7 +44,9 @@ chunks.push(`// dsh-easy-account 客户端合并 bundle ——【生成物，勿
 // 来源：lib/client-src/<件>.js。
 // 合并 = IIFE 顶层隔离 + 顺序装配；件代码零改写，件间协作照旧只走宿主槽位。
 window.__ModuleLoader__.load({
-  id: \`dsh-easy-account\`,
+  // 浏览器模块身份 = package.json 的 name（官方 dsh-client-modules 按包名解析），
+  // 不是 cordis 插件 id；否则报 loaded without registering "<包名>" via __ModuleLoader__.load。
+  id: \`@easy66666666/dsh-easy-account\`,
   factory: require => {
     var module = { exports: {} }
     var exports = module.exports
