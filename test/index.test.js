@@ -80,7 +80,7 @@ test('无老 easy-rbac 命名残留', () => {
   }
 })
 
-test('通过 cordis 总线提供 rbac 服务', () => {
+test('通过 cordis 总线提供 dsh-easy-account 服务', () => {
   const entry = fs.readFileSync(path.join(root, 'index.js'), 'utf8')
-  assert.match(entry, /ctx\.provide\('rbac', rbac\)/)
+  assert.match(entry, /ctx\.provide\('dsh-easy-account', rbac\)/)
 })
