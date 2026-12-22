@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -83,4 +84,23 @@ test('无老 easy-rbac 命名残留', () => {
 test('通过 cordis 总线提供 dsh-easy-account 服务', () => {
   const entry = fs.readFileSync(path.join(root, 'index.js'), 'utf8')
   assert.match(entry, /ctx\.provide\('dsh-easy-account', rbac\)/)
+})
+
+test('管理员也有默认工作区且执法仍不受限', async () => {
+  const { WorkspaceRegistry } = await import('../lib/features/workspace/lib/registry.js')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-easy-account-ws-'))
+  try {
+    const reg = new WorkspaceRegistry(path.join(tmp, 'workspaces.json'), path.join(tmp, 'workspaces'))
+    reg.isAdmin = () => true
+    const admin = { id: 1, username: 'admin' }
+    const row = reg.ensureHome(admin)
+    assert.ok(row, '管理员应获得默认工作区行')
+    assert.equal(row.path, path.join(tmp, 'workspaces', 'admin'))
+    assert.ok(fs.existsSync(row.path), '默认工作区目录应已创建')
+    assert.equal(reg.ensureHome(admin).id, row.id, '重复调用应幂等')
+    assert.equal(reg.rootsForUser(admin), null, '管理员路径执法仍不受限')
+    assert.equal(reg.canAccessCwd(admin, '/any/other/path'), true)
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
 })
