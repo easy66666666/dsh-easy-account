@@ -139,5 +139,28 @@ test('左侧删除不再被列表兜底复活，且镜像摘账有请求侧兜�
   assert.match(gate, /pendingDeletePaths\.set\(id, p\)/)
   assert.match(gate, /pendingDeletePaths\.get\(id\)/)
   const bundle = fs.readFileSync(path.join(root, 'lib', 'client.js'), 'utf8')
-  assert.match(bundle, /左侧目录树的删除只摘登记/)
+  assert.match(bundle, /仅摘掉工作区登记，磁盘目录与会话记录都会保留/)
+  assert.doesNotMatch(bundle, /目录非空也强制删除/)
+})
+
+test('删除工作区只摘登记，绝不删除磁盘目录与原有文件', async () => {
+  const { WorkspaceRegistry } = await import('../lib/features/workspace/lib/registry.js')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-easy-account-ws-'))
+  try {
+    const root = path.join(tmp, 'workspaces')
+    const file = path.join(tmp, 'workspaces.json')
+    const reg = new WorkspaceRegistry(file, root)
+    reg.isAdmin = () => true
+    const admin = { id: 1, username: 'admin' }
+    reg.ensureHome(admin)
+    const row = reg.create(admin, 'existing')
+    fs.writeFileSync(path.join(row.path, '用户原有文件.txt'), 'important')
+    const out = reg.remove(admin, row.id)
+    assert.equal(out.ok, true)
+    assert.equal(out.directoryPreserved, true)
+    assert.equal(fs.readFileSync(path.join(row.path, '用户原有文件.txt'), 'utf8'), 'important')
+    assert.equal(reg.getById(row.id), null)
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
 })
