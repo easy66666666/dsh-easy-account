@@ -104,3 +104,9 @@ test('管理员也有默认工作区且执法仍不受限', async () => {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+test('默认工作区自动补登记到 dsh 官方账本', () => {
+  const src = fs.readFileSync(path.join(root, 'lib', 'features', 'workspace', 'index.js'), 'utf8')
+  assert.match(src, /export const inject = \[[^\]]*'workspaceRegistry'/)
+  assert.match(src, /ctx\.workspaceRegistry\.create\(row\.path, row\.name\)/)
+})
