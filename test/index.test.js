@@ -131,3 +131,13 @@ test('默认工作区自动补登记到 dsh 官方账本', () => {
   const entry = fs.readFileSync(path.join(root, 'index.js'), 'utf8')
   assert.match(entry, /export const inject = \[[^\]]*'workspaceRegistry'/)
 })
+
+test('左侧删除不再被列表兜底复活，且镜像摘账有请求侧兜底', () => {
+  const src = fs.readFileSync(path.join(root, 'lib', 'features', 'workspace', 'index.js'), 'utf8')
+  assert.match(src, /r\.dshWorkspaceId == null && reg\.isNamespaceRoot\(r\.path\)/)
+  const gate = fs.readFileSync(path.join(root, 'lib', 'features', 'workspace', 'lib', 'gate.js'), 'utf8')
+  assert.match(gate, /pendingDeletePaths\.set\(id, p\)/)
+  assert.match(gate, /pendingDeletePaths\.get\(id\)/)
+  const bundle = fs.readFileSync(path.join(root, 'lib', 'client.js'), 'utf8')
+  assert.match(bundle, /左侧目录树的删除只摘登记/)
+})
