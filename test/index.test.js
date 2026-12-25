@@ -379,3 +379,21 @@ test('会话设备信息落库与存量库补列', async () => {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+test('新建用户实时触发默认工作区开通（创建事件钩子）', async () => {
+  const { rbac } = await import('../lib/features/rbac/lib/service.js')
+  const created = []
+  const detach = rbac.onUserCreated(u => created.push(u))
+  // 不落真实库：验证 service.createUser 成功后按 {id, username, roleId} 广播
+  rbac.db = { createUser: () => ({ id: 99 }) }
+  try {
+    assert.deepEqual(rbac.createUser('zhouziheng', 'pw123456', 2), { id: 99 })
+    assert.deepEqual(created, [{ id: 99, username: 'zhouziheng', roleId: 2 }])
+  } finally {
+    rbac.db = null
+    detach()
+  }
+  const ws = fs.readFileSync(path.join(root, 'lib', 'features', 'workspace', 'index.js'), 'utf8')
+  assert.match(ws, /rbac\.onUserCreated\(/)
+  assert.match(ws, /reg\.ensureHome\(user\)/)
+})
