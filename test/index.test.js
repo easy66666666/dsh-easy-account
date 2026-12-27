@@ -397,3 +397,45 @@ test('新建用户实时触发默认工作区开通（创建事件钩子）', as
   assert.match(ws, /rbac\.onUserCreated\(/)
   assert.match(ws, /reg\.ensureHome\(user\)/)
 })
+
+test('兼容 dsh 0.4 工作区 v3 账本（environments 多目录，主目录取首项）', async () => {
+  const { workspaceRowsFromLedger, idToPathMap, pathToIdMap } = await import('../lib/features/workspace/lib/ledger.js')
+  const { sessionPathFromLedger } = await import('../lib/features/workspace/lib/upload-sync.js')
+  const v3 = {
+    unit: { name: 'workspace', version: 3 },
+    tables: {
+      environments: {
+        env1: { resources: [{ kind: 'dir', path: '/Users/easy/.dsh/workspaces/admin' }, { kind: 'dir', path: '/extra/project' }], createdAt: 'x', updatedAt: 'x' },
+        env2: { resources: [{ kind: 'dir', path: '/Users/easy/.dsh/workspaces/zhouziheng' }], createdAt: 'x', updatedAt: 'x' },
+      },
+      workspaces: {
+        w1: { title: 'admin 的工作区', defaultEnvironmentId: 'env1', sessionIds: ['s1'], createdAt: 'x', updatedAt: 'x' },
+        w2: { title: 'zhouziheng 的工作区', defaultEnvironmentId: 'env2', sessionIds: ['s2'], createdAt: 'x', updatedAt: 'x' },
+      },
+    },
+  }
+  const rows = workspaceRowsFromLedger(v3)
+  assert.equal(rows.length, 2)
+  assert.equal(rows.find(r => r.id === 'w1').path, '/Users/easy/.dsh/workspaces/admin')
+  assert.equal(idToPathMap(v3).get('w2'), '/Users/easy/.dsh/workspaces/zhouziheng')
+  assert.equal(pathToIdMap(v3).get('/Users/easy/.dsh/workspaces/admin'), 'w1')
+  assert.equal(sessionPathFromLedger(v3, 's2'), '/Users/easy/.dsh/workspaces/zhouziheng')
+  assert.equal(sessionPathFromLedger(v3, 'unknown'), null)
+  // v2 旧格式仍可读
+  const v2 = { tables: { workspaces: { w1: { path: '/old/admin', sessionIds: ['s1'] } } } }
+  assert.equal(workspaceRowsFromLedger(v2)[0].path, '/old/admin')
+})
+
+test('dsh 0.4 workspaceFiles location.path 纳入工作区路径围栏', async () => {
+  const src = fs.readFileSync(path.join(root, 'lib', 'features', 'workspace', 'lib', 'gate.js'), 'utf8')
+  assert.match(src, /startsWith\('workspaceFiles\/'\)/)
+  const { createPolicy } = await import('../lib/features/workspace/lib/gate.js')
+  const ws = '/Users/easy/.dsh/workspaces/bob'
+  const reg = { rootsForUser: () => [ws] }
+  const policy = createPolicy({ registry: reg, mode: 'enforce' })
+  const caller = { user: { id: 2, username: 'bob' } }
+  const outside = policy._debug.targetsOf('workspaceFiles/read', { sessionId: 's1', location: { path: '/Users/easy/.ssh/id_rsa' } })
+  assert.deepEqual(outside.paths, ['/Users/easy/.ssh/id_rsa'])
+  const inside = policy._debug.targetsOf('workspaceFiles/read', { sessionId: 's1', location: { path: ws + '/note.md' } })
+  assert.deepEqual(inside.paths, [ws + '/note.md'])
+})
