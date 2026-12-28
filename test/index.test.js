@@ -567,3 +567,31 @@ test('图片/视频生成的管理员门禁覆盖远程方法与 host 工具两�
   assert.match(src, /ctx\.on\('tools\/execute'/)
   assert.match(src, /rbacMod\.ownerOfSession/)
 })
+
+test('工具前置闸按实时角色回收老会话完全权限与插件写动作，保留普通工具自审', async () => {
+  const { configFromEnv, decidePreExec } = await import('../lib/features/admin-lock/lib/policy.js')
+  const cfg = configFromEnv({})
+  assert.ok(cfg.adminEndpoints.includes('permissionPresets/set'), '堵住 RPC 自行切权限档的后门')
+  // 存量 danger-full-access 老会话：任何工具都不放行，直到用户切回可用档
+  for (const name of ['bash', 'edit', 'plugin_manager']) {
+    const hit = decidePreExec({ name, args: { action: 'list_bundles' }, preset: 'danger-full-access' }, { admin: false }, cfg)
+    assert.equal(hit.code, 'easy-admin-lock/preset-locked', `${name} 应被完全权限档拦下`)
+    assert.equal(decidePreExec({ name, args: {}, preset: 'danger-full-access' }, { admin: true }, cfg), null)
+  }
+  assert.equal(decidePreExec({ name: 'bash', args: {}, preset: 'custom' }, { admin: false }, cfg).code, 'easy-admin-lock/preset-locked')
+  // 合规档内普通工具照常放行（审批弹窗由官方链处理，用户可自己批）
+  for (const preset of ['workspace-write', 'read-only', null]) {
+    assert.equal(decidePreExec({ name: 'bash', args: {}, preset }, { admin: false }, cfg), null)
+    assert.equal(decidePreExec({ name: 'plugin_manager', args: { action: 'list_bundles' }, preset }, { admin: false }, cfg), null)
+  }
+  // 即使权限档合规，非管理员也不能用 plugin_manager 装卸插件
+  for (const action of ['install_bundle', 'remove_bundle', 'set_bundle', 'set_plugin', 'set_version_exemption']) {
+    const hit = decidePreExec({ name: 'plugin_manager', args: { action }, preset: 'workspace-write' }, { admin: false }, cfg)
+    assert.equal(hit.code, 'easy-admin-lock/admin-only-tool', `${action} 应仅管理员`)
+    assert.equal(decidePreExec({ name: 'plugin_manager', args: { action }, preset: 'workspace-write' }, { admin: true }, cfg), null)
+  }
+  const src = fs.readFileSync(path.join(root, 'lib/features/admin-lock/index.js'), 'utf8')
+  assert.match(src, /ctx\.on\('tools\/pre-execute'/)
+  assert.match(src, /presets\.current\(session\)/)
+  assert.match(src, /kind: 'deny'/)
+})
