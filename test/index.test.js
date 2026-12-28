@@ -546,3 +546,24 @@ test('设置中心管理员页签名单覆盖所有非公开 tab', async () => {
   // 外部安装、不在本仓的插件页签也须显式列出
   for (const id of ['easy-fw-tools']) assert.ok(adminIds.has(id), `管理员 tab ${id} 未列入 ADMIN_ONLY_TABS`)
 })
+
+test('图片/视频生成的管理员门禁覆盖远程方法与 host 工具两面', async () => {
+  const { configFromEnv, decide, decideTool } = await import('../lib/features/admin-lock/lib/policy.js')
+  const cfg = configFromEnv({})
+  for (const ns of ['dsh-easy-genimage/', 'dsh-easy-genvideo/']) {
+    assert.ok(cfg.adminOnly.includes(ns), `远程方法前缀 ${ns} 应仅管理员`)
+    const hit = decide(ns + 'saveConfig', {}, { admin: false }, cfg)
+    assert.equal(hit.code, 'easy-admin-lock/admin-only')
+    assert.equal(decide(ns + 'snapshot', {}, { admin: true }, cfg), null)
+  }
+  for (const tool of ['easy_image_generate', 'easy_video_generate', 'easy_video_status', 'easy_video_cancel', 'easy_video_extract_frame']) {
+    assert.ok(cfg.adminTools.includes(tool), `工具 ${tool} 应仅管理员`)
+    const hit = decideTool(tool, { admin: false }, cfg)
+    assert.equal(hit.code, 'easy-admin-lock/admin-only-tool')
+    assert.equal(decideTool(tool, { admin: true }, cfg), null)
+  }
+  assert.equal(decideTool('bash', { admin: false }, cfg), null)
+  const src = fs.readFileSync(path.join(root, 'lib/features/admin-lock/index.js'), 'utf8')
+  assert.match(src, /ctx\.on\('tools\/execute'/)
+  assert.match(src, /rbacMod\.ownerOfSession/)
+})
