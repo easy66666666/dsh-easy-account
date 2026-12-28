@@ -523,3 +523,26 @@ test('0.4 workspace/follow v3 全帧整形：工作区、环境与增量帧均�
   assert.deepEqual(out[2].workspaceIds, ['wBob'])
   assert.equal(out[3].workspaceId, 'wBob')
 })
+
+test('设置中心管理员页签名单覆盖所有非公开 tab', async () => {
+  const src = fs.readFileSync(path.join(root, 'lib/client-src/settings.js'), 'utf8')
+  const m = src.match(/var ADMIN_ONLY_TABS = \{([\s\S]*?)\}/)
+  assert.ok(m, '应存在 ADMIN_ONLY_TABS')
+  const adminIds = new Set([...m[1].matchAll(/'([^']+)': true/g)].map(x => x[1]))
+  const pluginsDir = path.dirname(root)
+  const PUBLIC_TABS = new Set(['dsh-easy-account', 'easy-workspace', 'easy-official-settings'])
+  const found = new Set()
+  for (const entry of fs.readdirSync(pluginsDir, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue
+    const f = path.join(pluginsDir, entry.name, 'lib', 'client.js')
+    if (!fs.existsSync(f)) continue
+    const code = fs.readFileSync(f, 'utf8')
+    for (const r of code.matchAll(/name:\s*[`']easy-settings\.tab[`'],\s*id:\s*[`']([^`']+)[`']/g)) found.add(r[1])
+  }
+  assert.ok(found.size >= 7, '应扫描到已注册的设置页签')
+  for (const id of found) {
+    if (!PUBLIC_TABS.has(id)) assert.ok(adminIds.has(id), `管理员 tab ${id} 未列入 ADMIN_ONLY_TABS`)
+  }
+  // 外部安装、不在本仓的插件页签也须显式列出
+  for (const id of ['easy-fw-tools']) assert.ok(adminIds.has(id), `管理员 tab ${id} 未列入 ADMIN_ONLY_TABS`)
+})
