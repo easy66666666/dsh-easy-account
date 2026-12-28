@@ -95,12 +95,38 @@ test('管理员也有默认工作区且执法仍不受限', async () => {
     const admin = { id: 1, username: 'admin' }
     const row = reg.ensureHome(admin)
     assert.ok(row, '管理员应获得默认工作区行')
-    assert.equal(row.path, path.join(tmp, 'workspaces', 'admin'))
+    assert.equal(row.path, path.join(tmp, 'workspaces', 'admin', 'main'))
+    assert.equal(reg.allowRoot(admin), path.join(tmp, 'workspaces', 'admin'), '权限根是姓名目录')
     assert.equal(row.name, 'admin 的工作区', '默认工作区名应带账号名')
     assert.ok(fs.existsSync(row.path), '默认工作区目录应已创建')
     assert.equal(reg.ensureHome(admin).id, row.id, '重复调用应幂等')
+    assert.equal(reg.isDefaultWorkspace(row.path), true)
+    assert.equal(reg.isDefaultWorkspace(reg.allowRoot(admin)), false)
     assert.equal(reg.rootsForUser(admin), null, '管理员路径执法仍不受限')
     assert.equal(reg.canAccessCwd(admin, '/any/other/path'), true)
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('普通用户权限根为姓名目录，默认工作区为 main，姓名下多目录全放行', async () => {
+  const { WorkspaceRegistry } = await import('../lib/features/workspace/lib/registry.js')
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-easy-account-ws-'))
+  try {
+    const reg = new WorkspaceRegistry(path.join(tmp, 'workspaces.json'), path.join(tmp, 'workspaces'))
+    reg.isAdmin = () => false
+    const bob = { id: 3, username: 'bob' }
+    const row = reg.ensureHome(bob)
+    const base = path.join(tmp, 'workspaces', 'bob')
+    assert.equal(row.path, path.join(base, 'main'))
+    assert.deepEqual(reg.rootsForUser(bob), [base])
+    assert.equal(reg.canAccessCwd(bob, path.join(base, 'main')), true)
+    assert.equal(reg.canAccessCwd(bob, path.join(base, '项目A')), true)
+    assert.equal(reg.canAccessCwd(bob, path.join(tmp, 'workspaces', 'alice', 'main')), false)
+    assert.equal(reg.canAccessCwd(bob, '/etc'), false)
+    assert.equal(reg.remove(bob, row.id).error, '默认工作区随账户自动配置，不能删除（其下内容可自行清空）')
+    assert.equal(reg.mirrorOfficial(bob, path.join(base, '项目A'), '项目 A').path, path.join(base, '项目A'))
+    assert.equal(reg.mirrorOfficial(bob, path.join(tmp, 'workspaces', 'alice', 'main'), '越界'), null)
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true })
   }
@@ -134,7 +160,7 @@ test('默认工作区自动补登记到 dsh 官方账本', () => {
 
 test('左侧删除不再被列表兜底复活，且镜像摘账有请求侧兜底', () => {
   const src = fs.readFileSync(path.join(root, 'lib', 'features', 'workspace', 'index.js'), 'utf8')
-  assert.match(src, /r\.dshWorkspaceId == null && reg\.isNamespaceRoot\(r\.path\)/)
+  assert.match(src, /r\.dshWorkspaceId == null && reg\.isDefaultWorkspace\(r\.path\)/)
   const gate = fs.readFileSync(path.join(root, 'lib', 'features', 'workspace', 'lib', 'gate.js'), 'utf8')
   assert.match(gate, /pendingDeletePaths\.set\(id, p\)/)
   assert.match(gate, /pendingDeletePaths\.get\(id\)/)
@@ -438,4 +464,62 @@ test('dsh 0.4 workspaceFiles location.path 纳入工作区路径围栏', async (
   assert.deepEqual(outside.paths, ['/Users/easy/.ssh/id_rsa'])
   const inside = policy._debug.targetsOf('workspaceFiles/read', { sessionId: 's1', location: { path: ws + '/note.md' } })
   assert.deepEqual(inside.paths, [ws + '/note.md'])
+})
+
+test('0.4 多目录写面按本人姓名根裁决，目录选择器缺省停在姓名层', async () => {
+  const { createPolicy } = await import('../lib/features/workspace/lib/gate.js')
+  const base = '/ws/bob', main = base + '/main', other = '/ws/alice/main'
+  const reg = { rootsForUser: () => [base], allowRoot: () => base, homePath: () => main }
+  const policy = createPolicy({
+    registry: reg,
+    mode: 'enforce',
+    hooks: { environmentAllowed: (caller, envId) => envId === 'envBob' },
+  })
+  const caller = { user: { id: 2, username: 'bob' } }
+  assert.equal(await policy._debug.decide('workspace/updateEnvironment', { args: {
+    environmentId: 'envBob', resources: [{ kind: 'dir', path: main }, { kind: 'dir', path: base + '/项目A' }],
+  } }, caller), null)
+  const badPath = await policy._debug.decide('workspace/updateEnvironment', { args: {
+    environmentId: 'envBob', resources: [{ kind: 'dir', path: other }],
+  } }, caller)
+  assert.equal(badPath.deny.code, 'easy-workspace/forbidden-path')
+  const badEnv = await policy._debug.decide('workspace/updateEnvironment', { args: {
+    environmentId: 'envAlice', resources: [{ kind: 'dir', path: main }],
+  } }, caller)
+  assert.equal(badEnv.deny.code, 'easy-workspace/forbidden-environment')
+  const badCheck = await policy._debug.decide('workspace/checkResources', { args: {
+    resources: [{ kind: 'dir', path: '/etc' }],
+  } }, caller)
+  assert.equal(badCheck.deny.code, 'easy-workspace/forbidden-path')
+  const pick = await policy._debug.decide('directoryPicker/list', { args: {} }, caller)
+  assert.equal(pick.rewrite.args.path, base, '目录选择器开门到姓名层，不是 main')
+})
+
+test('0.4 workspace/follow v3 全帧整形：工作区、环境与增量帧均不漏越界项', async () => {
+  const { createPolicy } = await import('../lib/features/workspace/lib/gate.js')
+  const base = '/ws/bob', main = base + '/main', other = '/ws/alice/main'
+  const policy = createPolicy({ registry: { rootsForUser: () => [base] }, mode: 'enforce' })
+  const caller = { user: { id: 2, username: 'bob' } }
+  const wBob = { workspaceId: 'wBob', defaultEnvironmentId: 'eBob', path: main, title: 'bob 的工作区', sessionIds: [] }
+  const wAlice = { workspaceId: 'wAlice', defaultEnvironmentId: 'eAlice', path: other, title: 'alice 的工作区', sessionIds: [] }
+  const eBob = { environmentId: 'eBob', resources: [{ kind: 'dir', path: main }] }
+  const eAlice = { environmentId: 'eAlice', resources: [{ kind: 'dir', path: other }] }
+  const frames = [
+    { type: 'baseline', value: { items: [wBob, wAlice], environments: [eBob, eAlice], archivedSessionIds: [], pinnedSessionIds: [] } },
+    { type: 'environment', environment: eAlice },
+    { type: 'environment', environment: eBob },
+    { type: 'order', workspaceIds: ['wBob', 'wAlice'] },
+    { type: 'remove', workspaceId: 'wAlice' },
+    { type: 'remove', workspaceId: 'wBob' },
+  ]
+  const out = []
+  for await (const f of policy.wrapDownlink('workspace/follow', {}, (async function* () {
+    for (const f of frames) yield f
+  })(), caller)) out.push(f)
+  assert.equal(out.length, 4)
+  assert.deepEqual(out[0].value.items.map(w => w.workspaceId), ['wBob'])
+  assert.deepEqual(out[0].value.environments.map(e => e.environmentId), ['eBob'])
+  assert.equal(out[1].environment.environmentId, 'eBob')
+  assert.deepEqual(out[2].workspaceIds, ['wBob'])
+  assert.equal(out[3].workspaceId, 'wBob')
 })
