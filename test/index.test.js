@@ -595,3 +595,12 @@ test('工具前置闸按实时角色回收老会话完全权限与插件写动�
   assert.match(src, /presets\.current\(session\)/)
   assert.match(src, /kind: 'deny'/)
 })
+
+test('registry 代理单例转发 ownerForPath（运行时归属反查依赖）', async () => {
+  // 2026-12-29 回归：代理白名单漏转发 ownerForPath，运行时 typeof undefined，
+  // easy-always-allow 的喂养反查静默走兜底（真类单测全绿也抓不到）。
+  const mod = await import('../lib/features/workspace/index.js')
+  assert.equal(typeof mod.registry.ownerForPath, 'function', '代理必须转发 ownerForPath')
+  assert.equal(typeof mod.registry.canAccessCwd, 'function')
+  assert.equal(typeof mod.registry.workspaceForPath, 'function')
+})
