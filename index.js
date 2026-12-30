@@ -74,5 +74,9 @@ export function apply(ctx) {
   // cordis 服务契约：rbac 件是 core，装配失败已在上方抛出，到这里必然可用。
   // 服务名与包名/插件 id 统一，符合 dsh「自有服务加辨识度前缀/命名空间」规范。
   ctx.provide('dsh-easy-account', rbac)
-  log(`dsh-easy-account 已装配：${mounted}/${FEATURES.length} 件，已提供 dsh-easy-account 服务`)
+  // workspace 件的只读权限判定同样经总线暴露，供其他插件软取复用
+  // （ctx.get('easy-workspace', false)：rootsForUser / canAccessCwd / workspaceForPath），
+  // 不要求消费方硬 import 本包内部实现。
+  ctx.provide('easy-workspace', registry)
+  log(`dsh-easy-account 已装配：${mounted}/${FEATURES.length} 件，已提供 dsh-easy-account / easy-workspace 服务`)
 }
